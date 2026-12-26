@@ -1,0 +1,209 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Trazo</title>
+<meta name="claude:search" content="Editor de diseño vectorial en el navegador, al estilo de CorelDRAW o Illustrator. Se dibujan formas, curvas Bézier y texto, se editan nodos y se exporta a SVG o PNG.">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef0ef;--work:#c9cecd;--ink:#17201f;--line:#c3c9c8;--acc:#c0136b;--on:#fff;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#222827;--work:#141918;--ink:#e6ecea;--line:#3a4341;--acc:#ff5aa8;--on:#17201f;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#222827;--work:#141918;--ink:#e6ecea;--line:#3a4341;--acc:#ff5aa8;--on:#17201f;color-scheme:dark}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px 'IBM Plex Sans',system-ui,sans-serif;display:grid;grid:"top top top" auto "tools cv side" 1fr "foot foot foot" auto/44px 1fr 220px;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:3px;padding:3px 7px}
+button{cursor:pointer}button.on{background:var(--acc);color:var(--on)}:focus-visible{outline:2px solid var(--acc)}
+header,footer{grid-area:top;display:flex;gap:4px;padding:5px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line)}
+header b{font-size:17px;margin:0 8px;color:var(--acc)}footer{grid-area:foot;border-top:1px solid var(--line)}
+nav{grid-area:tools;display:flex;flex-direction:column;gap:3px;padding:4px;overflow:auto}nav button{padding:6px 0;font-size:16px}
+main{grid-area:cv;background:var(--work);overflow:hidden;min-height:0;min-width:0}svg#cv{width:100%;height:100%;touch-action:none;user-select:none}
+aside{grid-area:side;border-left:1px solid var(--line);overflow:auto;padding:8px;min-height:0}
+label{display:flex;justify-content:space-between;align-items:center;margin:3px 0;gap:6px}label input,label select{width:110px}textarea{width:100%}
+.li{display:flex;gap:3px;margin:2px 0}.li button:first-child{flex:1;text-align:left}
+#pal button{width:20px;height:20px;padding:0}
+@media(max-width:600px){body{grid:"top top" auto "tools cv" 1fr "side side" 30% "foot foot" auto/44px 1fr}aside{border-top:1px solid var(--line)}}
+/* Controles compactos y espacio de trabajo adaptable */
+header{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+header button{flex:none;min-height:30px}
+header b{flex:none}
+footer{flex-wrap:wrap}
+nav button{min-height:34px}
+dialog{max-width:min(90vw,500px);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:18px}
+dialog::backdrop{background:#0006}
+dialog p{line-height:1.6}
+#saved{margin-left:auto;color:var(--ink);font-size:11px}
+#pal{display:flex;flex-wrap:wrap;align-items:center;gap:3px}
+#pal .paintAction{width:auto;height:auto;min-height:26px;padding:2px 7px}
+@media(max-width:600px){
+ body{grid-template-columns:40px minmax(0,1fr);grid-template-rows:auto minmax(140px,1fr) minmax(90px,27%) auto}
+ aside{padding:5px}
+ nav button{min-height:32px}
+ #pal button{width:23px;height:23px}
+}
+</style></head><body>
+<header id="top"><b>Trazo</b></header><nav id="tools"></nav><main><svg id="cv"></svg></main><aside><div id="props"></div><h4>Objetos</h4><div id="layers"></div></aside>
+<footer><span id="pal"></span><span id="st" role="status"></span><span id="saved" role="status"></span></footer><input type="file" id="file" accept=".json" hidden>
+<dialog id="help"><h3>Guía de Trazo</h3><p>V selección · N nodos · R rectángulo · E elipse · P polígono · S estrella · B pluma · F mano alzada · T texto · H mover vista.</p><p>Usa la rueda para acercar. Mantén espacio y arrastra para mover la vista. En la pluma, pulsa Enter para terminar o vuelve al primer nodo para cerrar.</p><p>Ctrl+Z deshace, Ctrl+Y rehace, Ctrl+D duplica y Ctrl+G agrupa. Shift permite seleccionar varios objetos.</p><p>Guarda proyectos en JSON para conservar una copia. SVG y PNG exportan el dibujo.</p><button id="closeHelp">Cerrar</button></dialog>
+<script>
+const $=s=>document.querySelector(s),cv=$('#cv'),PAGES={A4:[210,297],A3:[297,420],A5:[148,210],Carta:[215.9,279.4],Tarjeta:[90,50]};
+let doc={name:'Sin título',w:210,h:297,bg:'#ffffff',objs:[]},sel=[],tool='select',view={s:2,x:40,y:20},drag=null,pen=null,node=-1,undo=[],redo=[],clip=[],grid=false,last,space=false;
+let def={fill:'#2a9d8f',stroke:'#17201f',sw:.5},dl=null;
+const uid=()=>Math.random().toString(36).slice(2,9),num=v=>+(+v||0).toFixed(3),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const get=id=>doc.objs.find(o=>o.id===id),selected=()=>sel.map(get).filter(Boolean);
+const rot=(p,c,a)=>{a*=Math.PI/180;const x=p.x-c.x,y=p.y-c.y;return{x:c.x+x*Math.cos(a)-y*Math.sin(a),y:c.y+x*Math.sin(a)+y*Math.cos(a)}};
+const center=o=>({x:o.x+o.w/2,y:o.y+o.h/2}),corners=o=>[[0,0],[1,0],[1,1],[0,1]].map(([a,b])=>rot({x:o.x+a*o.w,y:o.y+b*o.h},center(o),o.rot));
+function box(list){const p=list.flatMap(corners),x=Math.min(...p.map(q=>q.x)),y=Math.min(...p.map(q=>q.y));return{x,y,w:Math.max(...p.map(q=>q.x))-x,h:Math.max(...p.map(q=>q.y))-y}}
+const snap=v=>grid?Math.round(v/5)*5:v;
+const mctx=document.createElement('canvas').getContext('2d');
+function measure(o){mctx.font=`${o.bold?'bold ':''}100px ${o.font}`;const l=o.text.split('\n');return{w:Math.max(1,...l.map(t=>mctx.measureText(t).width))*o.size/100,h:l.length*o.size*1.2}}
+/* geometría de trazados: puntos en coordenadas 0..1 de la caja */
+const abs=(o,p)=>({x:o.x+p.x*o.w,y:o.y+p.y*o.h,ix:o.x+p.ix*o.w,iy:o.y+p.iy*o.h,ox:o.x+p.ox*o.w,oy:o.y+p.oy*o.h});
+const pt=(x,y)=>({x,y,ix:x,iy:y,ox:x,oy:y});
+const segs=(a,closed)=>a.slice(0,closed?a.length:-1).map((p,i)=>[p,a[(i+1)%a.length]]);
+const bez=(a,b,t)=>{const u=1-t,f=k=>u*u*u*a[k]+3*u*u*t*a['o'+k]+3*u*t*t*b['i'+k]+t*t*t*b[k];return{x:f('x'),y:f('y')}};
+const dstr=(a,c)=>a.length?`M${a[0].x} ${a[0].y}`+segs(a,c).map(([p,q])=>`C${p.ox} ${p.oy} ${q.ix} ${q.iy} ${q.x} ${q.y}`).join('')+(c?'Z':''):'';
+function setPts(o,a){ /* recalcula la caja sin mover la figura */
+ const s=a.length>1?segs(a,o.closed).flatMap(([p,q])=>[...Array(21)].map((_,i)=>bez(p,q,i/20))):a;
+ const x=Math.min(...s.map(p=>p.x)),y=Math.min(...s.map(p=>p.y)),w=Math.max(.1,Math.max(...s.map(p=>p.x))-x),h=Math.max(.1,Math.max(...s.map(p=>p.y))-y);
+ const c=rot({x:x+w/2,y:y+h/2},o.w!=null?center(o):{x:0,y:0},o.rot);
+ o.pts=a.map(p=>({x:(p.x-x)/w,y:(p.y-y)/h,ix:(p.ix-x)/w,iy:(p.iy-y)/h,ox:(p.ox-x)/w,oy:(p.oy-y)/h}));
+ Object.assign(o,{x:c.x-w/2,y:c.y-h/2,w,h})}
+function starPts(o){const n=o.sides*(o.type==='star'?2:1);return[...Array(n)].map((_,i)=>{const a=i/n*2*Math.PI-Math.PI/2,r=o.type==='star'&&i%2?.25:.5;return pt(.5+r*Math.cos(a),.5+r*Math.sin(a))})}
+function toPath(o){let p;if(o.type==='rect')p=[pt(0,0),pt(1,0),pt(1,1),pt(0,1)];else if(o.type==='ellipse'){const k=.27614;p=[[.5,0,k,0],[1,.5,0,k],[.5,1,-k,0],[0,.5,0,-k]].map(([x,y,a,b])=>({x,y,ix:x-a,iy:y-b,ox:x+a,oy:y+b}))}else if(o.sides)p=starPts(o);else return;Object.assign(o,{type:'path',closed:true,pts:p});delete o.sides}
+function svgObj(o){const n=num,c=center(o),a=`data-id="${esc(o.id)}" fill="${esc(o.type==='path'&&!o.closed?'none':o.fill)}" stroke="${esc(o.stroke)}" stroke-width="${n(o.sw)}" stroke-dasharray="${o.dash?`${n(o.sw*3+1)} ${n(o.sw*2+1)}`:''}" opacity="${n(o.op??1)}" stroke-linejoin="round" transform="rotate(${n(o.rot)} ${n(c.x)} ${n(c.y)})"`;
+ if(o.type==='rect')return`<rect ${a} x="${n(o.x)}" y="${n(o.y)}" width="${n(o.w)}" height="${n(o.h)}" rx="${n(o.rx)}"/>`;
+ if(o.type==='ellipse')return`<ellipse ${a} cx="${n(c.x)}" cy="${n(c.y)}" rx="${n(o.w/2)}" ry="${n(o.h/2)}"/>`;
+ if(o.type==='text'){const m=measure(o);return`<g ${a}><text transform="translate(${n(o.x)} ${n(o.y)}) scale(${n(o.w/m.w)} ${n(o.h/m.h)})" font-family="${esc(o.font)}" font-size="${n(o.size)}" font-weight="${o.bold?700:400}" xml:space="preserve">${o.text.split('\n').map((t,i)=>`<tspan x="0" y="${n(o.size*(.95+i*1.2))}">${esc(t)}</tspan>`).join('')}</text></g>`}
+ return`<path ${a} d="${dstr((o.pts||starPts(o)).map(p=>abs(o,p)),o.type!=='path'||o.closed)}"/>`}
+const page=bg=>bg?`<rect width="${num(doc.w)}" height="${num(doc.h)}" fill="${esc(doc.bg)}"/>`:'';
+function draw(){const s=view.s,S=p=>({x:p.x*s+view.x,y:p.y*s+view.y});let ui='';
+ const h=(p,k,round)=>`<${round?'circle cx="'+p.x+'" cy="'+p.y+'" r="5"':`rect x="${p.x-4}" y="${p.y-4}" width="8" height="8"`} data-h="${k}" fill="#fff" stroke="#c0136b" stroke-width="1.5"/>`;
+ const list=selected();
+ if(tool==='node'&&list[0]?.pts){const o=list[0],c=center(o),R=(x,y)=>S(rot({x,y},c,o.rot));o.pts.forEach((q,i)=>{const p=abs(o,q),m=R(p.x,p.y);if(i===node)for(const k of['i','o']){const t=R(p[k+'x'],p[k+'y']);ui+=`<path d="M${m.x} ${m.y}L${t.x} ${t.y}" stroke="#c0136b"/>`+h(t,k,1)}ui+=h(m,'n'+i)})}
+ else if(list.length){const one=list.length===1,b=box(list),q=one?corners(list[0]).map(S):[[0,0],[1,0],[1,1],[0,1]].map(([x,y])=>S({x:b.x+x*b.w,y:b.y+y*b.h}));
+  ui+=`<path d="M${q.map(p=>p.x+' '+p.y).join('L')}Z" fill="none" stroke="#c0136b" stroke-dasharray="4 3" pointer-events="none"/>`;
+  if(one&&!list[0].lock){const o=list[0];for(const[a,b]of[[0,0],[.5,0],[1,0],[1,.5],[1,1],[.5,1],[0,1],[0,.5]])ui+=h(S(rot({x:o.x+a*o.w,y:o.y+b*o.h},center(o),o.rot)),a+','+b);ui+=h(S(rot({x:o.x+o.w/2,y:o.y-22/s},center(o),o.rot)),'rot',1)}}
+ if(drag?.marq){const a=S(drag.p),b=S(drag.q);ui+=`<rect x="${Math.min(a.x,b.x)}" y="${Math.min(a.y,b.y)}" width="${Math.abs(a.x-b.x)}" height="${Math.abs(a.y-b.y)}" fill="#c0136b22" stroke="#c0136b"/>`}
+ const g=grid?`<defs><pattern id="g" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M5 0H0V5" fill="none" stroke="#8884" stroke-width="${1/s}"/></pattern></defs><rect width="${doc.w}" height="${doc.h}" fill="url(#g)" pointer-events="none"/>`:'';
+ cv.innerHTML=`<g transform="translate(${view.x} ${view.y}) scale(${s})">${page(1)}${g}${doc.objs.filter(o=>!o.hidden).map(svgObj).join('')}${pen?`<path d="${dstr(pen,false)}" fill="none" stroke="#c0136b" stroke-width="${1.5/s}"/>`:''}</g>${ui}`;
+ $('#st').textContent=`  ${Math.round(s/3.7795*100)} %, ${sel.length} seleccionados, ${doc.w} × ${doc.h} mm`}
+function panel(){const o=selected()[0],t=o||def;
+ const f=(l,k,v,type='number',ex='')=>`<label>${l}<input data-k="${k}" type="${type}" value="${esc(v)}" ${ex}></label>`;
+ let h='';
+ if(o){h+=f('X (mm)','x',num(o.x))+f('Y (mm)','y',num(o.y))+f('Ancho','w',num(o.w))+f('Alto','h',num(o.h))+f('Ángulo','rot',num(o.rot))}
+ h+=f('Relleno','fill',t.fill==='none'?'#ffffff':t.fill,'color')+f('Contorno','stroke',t.stroke==='none'?'#000000':t.stroke,'color')+f('Grosor (mm)','sw',t.sw,'number','step=".25" min="0"');
+ if(o){h+=f('Opacidad','op',o.op??1,'number','step=".1" min="0" max="1"')+`<label>Discontinuo<input data-k="dash" type="checkbox" ${o.dash?'checked':''}></label>`;
+  if(o.type==='rect')h+=f('Esquinas','rx',o.rx||0);if(o.sides)h+=f('Lados o puntas','sides',o.sides,'number','min="3" max="60"');
+  if(o.type==='text')h+=`<textarea data-k="text" rows="3" aria-label="Texto">${esc(o.text)}</textarea>`+f('Tamaño (mm)','size',o.size)+f('Fuente','font',o.font,'text')+`<label>Negrita<input data-k="bold" type="checkbox" ${o.bold?'checked':''}></label>`;
+  h+='<p>Alinear '+['⇤','↔','⇥','⤒','↕','⤓'].map((c,i)=>`<button data-al="${i}" title="${['Izquierda','Centro horizontal','Derecha','Arriba','Centro vertical','Abajo'][i]}">${c}</button>`).join('')+'</p>'}
+ else h+=`<label>Página<select data-d="page"><option>Elegir</option>${Object.keys(PAGES).map(k=>`<option>${k}</option>`).join('')}</select></label><label>Fondo<input type="color" data-d="bg" value="${esc(doc.bg)}"></label><button data-d="turn">Girar página</button>`;
+ $('#props').innerHTML=h;
+ $('#layers').innerHTML=[...doc.objs].reverse().map(o=>`<div class="li"><button data-l="${esc(o.id)}" class="${sel.includes(o.id)?'on':''}">${esc({rect:'Rectángulo',ellipse:'Elipse',star:'Estrella',polygon:'Polígono',path:'Trazado',text:'Texto'}[o.type])}${o.g?' (grupo)':''}</button><button data-v="${esc(o.id)}" title="Mostrar u ocultar">${o.hidden?'◌':'👁'}</button><button data-b="${esc(o.id)}" title="Bloquear">${o.lock?'🔒':'🔓'}</button></div>`).join('')}
+const refresh=()=>{draw();panel()};
+function commit(){const s=JSON.stringify(doc);if(s!==last){undo.push(last);if(undo.length>100)undo.shift();redo=[];last=s;try{localStorage.trazo=s}catch{}}refresh()}
+function hist(from,to){if(!from.length)return;to.push(last);last=from.pop();doc=JSON.parse(last);sel=sel.filter(get);node=-1;refresh()}
+const pick=id=>{const o=get(id);return o.g?doc.objs.filter(q=>q.g===o.g).map(q=>q.id):[id]};
+const make=(type,x,y,extra)=>({id:uid(),type,x,y,w:.1,h:.1,rot:0,...def,...extra});
+function setTool(t){endPen();tool=t;node=-1;document.querySelectorAll('[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));draw()}
+function endPen(close){if(!pen)return;const a=pen.slice(0,close?undefined:pen.length-1).filter((q,i,l)=>!i||Math.hypot(q.x-l[i-1].x,q.y-l[i-1].y)>.3);if(close)a.pop();pen=null;if(a.length>1){const o={id:uid(),type:'path',rot:0,closed:!!close,...def};setPts(o,a);doc.objs.push(o);sel=[o.id];commit()}else draw()}
+const local=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
+const world=e=>{const p=local(e);return{x:(p.x-view.x)/view.s,y:(p.y-view.y)/view.s}};
+cv.onpointerdown=e=>{document.activeElement.blur();cv.setPointerCapture(e.pointerId);const p=world(e),sp={x:snap(p.x),y:snap(p.y)},h=e.target.dataset.h,id=e.target.closest('[data-id]')?.dataset.id,o=selected()[0];
+ if(tool==='hand'||space||e.button===1)return drag={pan:local(e),v:{...view}};
+ if(h){if(tool==='node'){if(h[0]==='n'){node=+h.slice(1);drag={node:'n'}}else drag={node:h};return draw()}return drag={h,o:structuredClone(o),p}}
+ if(tool==='select'||tool==='node'){
+  if(id&&!get(id).lock){const ids=tool==='node'?[id]:pick(id);if(e.shiftKey)sel=sel.includes(id)?sel.filter(i=>!ids.includes(i)):[...sel,...ids];else if(!sel.includes(id)){sel=ids;node=-1}
+   if(tool==='select')drag={move:selected().filter(o=>!o.lock).map(o=>({o,x:o.x,y:o.y})),p}}
+  else{sel=[];node=-1;drag={marq:1,p,q:p}}return refresh()}
+ if(tool==='pen'){if(!pen){pen=[pt(sp.x,sp.y),pt(sp.x,sp.y)]}else{const a=pen[0];if(pen.length>2&&Math.hypot(a.x-p.x,a.y-p.y)<8/view.s)return endPen(true);pen[pen.length-1]=pt(sp.x,sp.y);pen.push(pt(sp.x,sp.y))}drag={tan:pen.length-2};if(pen.length===2)drag.tan=0;return draw()}
+ if(tool==='free'){drag={free:[pt(p.x,p.y)]};return}
+ if(tool==='text'){const n=make('text',sp.x,sp.y,{text:'Texto',size:12,font:'IBM Plex Sans',stroke:'none',sw:0});Object.assign(n,measure(n));doc.objs.push(n);sel=[n.id];setTool('select');commit();return $('textarea').select()}
+ const n=make(tool,sp.x,sp.y,tool==='star'?{sides:5}:tool==='polygon'?{sides:6}:{});doc.objs.push(n);sel=[n.id];drag={make:n,p:sp}};
+cv.onpointermove=e=>{const p=world(e),d=drag;
+ if(!d){if(pen){pen[pen.length-1]=pt(snap(p.x),snap(p.y));draw()}return}
+ if(d.pan){const q=local(e);view.x=d.v.x+q.x-d.pan.x;view.y=d.v.y+q.y-d.pan.y}
+ else if(d.marq)d.q=p;
+ else if(d.move){let dx=p.x-d.p.x,dy=p.y-d.p.y;if(e.shiftKey)Math.abs(dx)>Math.abs(dy)?dy=0:dx=0;for(const m of d.move){m.o.x=snap(m.x+dx);m.o.y=snap(m.y+dy)}}
+ else if(d.make){let w=snap(p.x)-d.p.x,h=snap(p.y)-d.p.y;if(e.shiftKey){const m=Math.max(Math.abs(w),Math.abs(h));w=Math.sign(w||1)*m;h=Math.sign(h||1)*m}const k=e.altKey?2:1;Object.assign(d.make,{x:e.altKey?d.p.x-Math.abs(w):Math.min(d.p.x,d.p.x+w),y:e.altKey?d.p.y-Math.abs(h):Math.min(d.p.y,d.p.y+h),w:Math.max(.1,Math.abs(w)*k),h:Math.max(.1,Math.abs(h)*k)})}
+ else if(d.h){const o=get(d.o.id),s=d.o,c=center(s);
+  if(d.h==='rot'){let a=Math.atan2(p.y-c.y,p.x-c.x)*180/Math.PI+90;o.rot=e.shiftKey?Math.round(a/15)*15:a}
+  else{const[a,b]=d.h.split(',').map(Number),q=rot(p,c,-s.rot);let x1=s.x,y1=s.y,x2=s.x+s.w,y2=s.y+s.h;if(a===0)x1=Math.min(q.x,x2-.5);if(a===1)x2=Math.max(q.x,x1+.5);if(b===0)y1=Math.min(q.y,y2-.5);if(b===1)y2=Math.max(q.y,y1+.5);
+   let w=x2-x1,h=y2-y1;if(e.shiftKey&&a!==.5&&b!==.5){const k=Math.max(w/s.w,h/s.h);w=s.w*k;h=s.h*k;if(a===0)x1=x2-w;if(b===0)y1=y2-h}
+   const m=rot({x:x1+w/2,y:y1+h/2},c,s.rot);Object.assign(o,{x:m.x-w/2,y:m.y-h/2,w,h})}}
+ else if(d.node){const o=selected()[0],q=rot(p,center(o),-o.rot),a=o.pts.map(v=>abs(o,v)),n=a[node];
+  if(d.node==='n'){const dx=q.x-n.x,dy=q.y-n.y;for(const k of['','i','o']){n[k+'x']+=dx;n[k+'y']+=dy}}else{const k=d.node,j=k==='i'?'o':'i';n[k+'x']=q.x;n[k+'y']=q.y;if(!e.altKey){n[j+'x']=2*n.x-q.x;n[j+'y']=2*n.y-q.y}}setPts(o,a)}
+ else if(d.tan!=null){const n=pen[d.tan];n.ox=p.x;n.oy=p.y;n.ix=2*n.x-p.x;n.iy=2*n.y-p.y}
+ else if(d.free){const l=d.free.at(-1);if(Math.hypot(p.x-l.x,p.y-l.y)>6/view.s){d.free.push(pt(p.x,p.y));pen=d.free}}
+ draw()};
+cv.onpointerup=cv.onpointercancel=()=>{const d=drag;drag=null;if(!d)return;
+ if(d.marq){const x1=Math.min(d.p.x,d.q.x),y1=Math.min(d.p.y,d.q.y),x2=Math.max(d.p.x,d.q.x),y2=Math.max(d.p.y,d.q.y);sel=doc.objs.filter(o=>{const b=box([o]);return!o.lock&&!o.hidden&&b.x>=x1&&b.y>=y1&&b.x+b.w<=x2&&b.y+b.h<=y2}).map(o=>o.id);return refresh()}
+ if(d.free){const a=d.free;pen=null;if(a.length>2){a.forEach((q,i)=>{const l=a[i-1]||q,r=a[i+1]||q,dx=(r.x-l.x)/6,dy=(r.y-l.y)/6;Object.assign(q,{ix:q.x-dx,iy:q.y-dy,ox:q.x+dx,oy:q.y+dy})});const o={id:uid(),type:'path',rot:0,closed:false,...def};setPts(o,a);doc.objs.push(o);sel=[o.id]}return commit()}
+ if(d.tan!=null||d.pan)return draw();
+ if(d.make){if(d.make.w<1&&d.make.h<1)Object.assign(d.make,{w:30,h:30});setTool('select')}commit()};
+cv.ondblclick=e=>{if(pen)return endPen();const o=selected()[0];if(!o)return;if(o.type==='text')return $('textarea').select();if(tool==='select'){toPath(o);setTool('node');return commit()}
+ if(!o.pts)return;const h=document.elementFromPoint(e.clientX,e.clientY)?.dataset.h,a=o.pts.map(v=>abs(o,v));
+ if(h?.[0]==='n'){const i=+h.slice(1),n=a[i];if(n.ox!==n.x||n.oy!==n.y)Object.assign(n,pt(n.x,n.y));else{const l=a.at(i-1),r=a[(i+1)%a.length],dx=(r.x-l.x)/6,dy=(r.y-l.y)/6;Object.assign(n,{ix:n.x-dx,iy:n.y-dy,ox:n.x+dx,oy:n.y+dy})}node=i}
+ else{const q=rot(world(e),center(o),-o.rot);let best;segs(a,o.closed).forEach(([u,v],i)=>{for(let t=.02;t<1;t+=.02){const m=bez(u,v,t),z=Math.hypot(m.x-q.x,m.y-q.y);if(!best||z<best.z)best={z,t,i,u,v}}});if(!best||best.z>6/view.s)return;
+  const{t,i,u,v}=best,L=(x,y)=>({x:x.x+(y.x-x.x)*t,y:x.y+(y.y-x.y)*t}),P=u,A={x:u.ox,y:u.oy},B={x:v.ix,y:v.iy},ab=L(P,A),bc=L(A,B),cd=L(B,v),l=L(ab,bc),r=L(bc,cd),m=L(l,r);/* De Casteljau */
+  u.ox=ab.x;u.oy=ab.y;v.ix=cd.x;v.iy=cd.y;a.splice(i+1,0,{x:m.x,y:m.y,ix:l.x,iy:l.y,ox:r.x,oy:r.y});node=i+1}
+ setPts(o,a);commit()};
+cv.addEventListener('wheel',e=>{e.preventDefault();const p=local(e),w=world(e);view.s=Math.min(100,Math.max(.2,view.s*Math.exp(-e.deltaY*.0015)));view.x=p.x-w.x*view.s;view.y=p.y-w.y*view.s;draw()},{passive:false});
+function fit(){const r=cv.getBoundingClientRect();view.s=Math.max(.02,Math.min((r.width-24)/doc.w,(r.height-24)/doc.h));view.x=(r.width-doc.w*view.s)/2;view.y=(r.height-doc.h*view.s)/2;draw()}
+function paste(list){const g={};const n=list.map(o=>({...structuredClone(o),id:uid(),x:o.x+5,y:o.y+5,g:o.g&&(g[o.g]??=uid())}));doc.objs.push(...n);sel=n.map(o=>o.id);commit()}
+function order(k){const s=selected();if(!s.length)return;let a=doc.objs;if(Math.abs(k)===2){const r=a.filter(o=>!sel.includes(o.id));doc.objs=k>0?[...r,...a.filter(o=>sel.includes(o.id))]:[...a.filter(o=>sel.includes(o.id)),...r]}else{const idx=a.map((_,i)=>i);if(k>0)idx.reverse();for(const i of idx){const j=i+k;if(sel.includes(a[i].id)&&a[j]&&!sel.includes(a[j].id))[a[i],a[j]]=[a[j],a[i]]}}commit()}
+const acts={del(){if(tool==='node'&&node>=0){const o=selected()[0],a=o.pts.map(v=>abs(o,v));if(a.length>2){a.splice(node,1);node=-1;setPts(o,a);return commit()}}doc.objs=doc.objs.filter(o=>!sel.includes(o.id)||o.lock);sel=[];commit()},
+ group(){const g=uid();selected().forEach(o=>o.g=g);commit()},ungroup(){selected().forEach(o=>delete o.g);commit()},dup(){paste(selected())}};
+async function save(name,blob){try{if(dl)await dl.save({filename:name,data:blob});else{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click()}}catch{$('#st').textContent=' No se guardó el archivo. Inténtalo otra vez.'}}
+const svgOut=()=>`<svg xmlns="http://www.w3.org/2000/svg" width="${doc.w}mm" height="${doc.h}mm" viewBox="0 0 ${doc.w} ${doc.h}">${page(1)}${doc.objs.filter(o=>!o.hidden).map(svgObj).join('').replace(/ data-id="[^"]*"/g,'')}</svg>`;
+function png(){const i=new Image,c=document.createElement('canvas');c.width=Math.round(doc.w/25.4*150);c.height=Math.round(doc.h/25.4*150);i.onload=()=>{c.getContext('2d').drawImage(i,0,0,c.width,c.height);c.toBlob(b=>save(doc.name+'.png',b))};i.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svgOut())}
+const btns=[['Nuevo',()=>{doc={...doc,name:'Sin título',objs:[]};sel=[];commit();fit()}],['Abrir',()=>$('#file').click()],['Guardar',()=>save(doc.name+'.json',new Blob([JSON.stringify({version:1,...doc})],{type:'application/json'}))],['↶',()=>hist(undo,redo),'Deshacer (Ctrl+Z)'],['↷',()=>hist(redo,undo),'Rehacer (Ctrl+Y)'],['Duplicar',acts.dup,'Ctrl+D'],['Agrupar',acts.group,'Ctrl+G'],['Desagrupar',acts.ungroup],['Al frente',()=>order(2)],['Subir',()=>order(1)],['Bajar',()=>order(-1)],['Al fondo',()=>order(-2)],['Borrar',acts.del,'Supr'],['Cuadrícula',()=>{grid=!grid;draw()},'Ajuste de 5 mm'],['Ajustar página',fit],['SVG',()=>save(doc.name+'.svg',new Blob([svgOut()],{type:'image/svg+xml'})),'Exportar SVG'],['PNG',png,'Exportar PNG a 150 ppp']];
+for(const[t,f,tip]of btns){const b=document.createElement('button');b.textContent=t;b.title=tip||t;b.onclick=f;$('#top').append(b)}
+for(const[t,i,l]of[['select','➤','Selección (V)'],['node','◇','Nodos (N)'],['rect','▭','Rectángulo (R)'],['ellipse','◯','Elipse (E)'],['polygon','⬡','Polígono (P)'],['star','☆','Estrella (S)'],['pen','✒','Pluma Bézier (B)'],['free','✎','Mano alzada (F)'],['text','A','Texto (T)'],['hand','✋','Mano (H)']]){const b=document.createElement('button');b.textContent=i;b.title=l;b.ariaLabel=l;b.dataset.t=t;b.onclick=()=>setTool(t);$('#tools').append(b)}
+for(const c of['none','#000000','#ffffff','#d7263d','#f46036','#ffc43d','#2a9d8f','#1b6ca8','#5b3f8c','#c0136b','#8d5b3a','#8a9391']){const b=document.createElement('button');b.style.background=c==='none'?'':c;b.textContent=c==='none'?'✕':'';b.title=(c==='none'?'Sin color':c)+': clic para relleno, clic derecho para contorno';const set=k=>{(sel.length?selected():[def]).forEach(o=>o[k]=c);commit()};b.onclick=()=>set('fill');b.oncontextmenu=e=>{e.preventDefault();set('stroke')};$('#pal').append(b)}
+document.querySelector('aside').addEventListener('change',e=>{const{k,d}=e.target.dataset,t=e.target;
+ if(d){if(d==='bg')doc.bg=t.value;else if(PAGES[t.value])[doc.w,doc.h]=PAGES[t.value];commit();return d==='page'&&fit()}
+ if(!k)return;let v=t.type==='checkbox'?t.checked:t.type==='number'?+t.value:t.value;if(k==='w'||k==='h')v=Math.max(.1,v);if(k==='sides')v=Math.min(60,Math.max(3,Math.round(v)));if(k==='size')v=Math.max(1,v);
+ (sel.length?selected():[def]).forEach(o=>{o[k]=v;if(o.type==='text'&&['text','size','font','bold'].includes(k))Object.assign(o,measure(o))});commit()});
+document.querySelector('aside').addEventListener('click',e=>{const d=e.target.dataset;
+ if(d.d==='turn'){[doc.w,doc.h]=[doc.h,doc.w];commit();fit()}
+ if(d.l){sel=e.shiftKey?[...new Set([...sel,d.l])]:pick(d.l);refresh()}
+ if(d.v||d.b){const o=get(d.v||d.b),k=d.v?'hidden':'lock';o[k]=!o[k];commit()}
+ if(d.al){const s=selected().filter(o=>!o.lock),r=s.length>1?box(s):{x:0,y:0,w:doc.w,h:doc.h},i=+d.al,a=i<3?'x':'y',z=i<3?'w':'h',f=(i%3)/2;for(const o of s){const b=box([o]);o[a]+=r[a]+(r[z]-b[z])*f-b[a]}commit()}});
+function load(t){const d=JSON.parse(t);if(!Array.isArray(d.objs)||!(d.w>0)||!(d.h>0))throw 0;d.w=+d.w;d.h=+d.h;d.objs.forEach(svgObj);return d}
+$('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{doc=load(await f.text());sel=[];commit();fit()}catch{$('#st').textContent=' Ese archivo no es un proyecto de Trazo.'}e.target.value=''};
+onkeydown=e=>{if(e.target.matches('input,textarea,select'))return;const k=e.key.toLowerCase(),m=e.ctrlKey||e.metaKey;
+ if(k===' '){space=true;return e.preventDefault()}
+ if(m){const f={z:()=>e.shiftKey?hist(redo,undo):hist(undo,redo),y:()=>hist(redo,undo),c:()=>clip=structuredClone(selected()),x:()=>{clip=structuredClone(selected());acts.del()},v:()=>paste(clip),d:acts.dup,g:()=>e.shiftKey?acts.ungroup():acts.group(),a:()=>{sel=doc.objs.filter(o=>!o.lock&&!o.hidden).map(o=>o.id);refresh()}}[k];if(f){e.preventDefault();f()}return}
+ if(k==='delete'||k==='backspace')return acts.del();if(k==='enter')return endPen();if(k==='escape'){pen=null;sel=[];return refresh()}
+ const a={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]}[k];if(a){e.preventDefault();const n=e.shiftKey?10:1;selected().filter(o=>!o.lock).forEach(o=>{o.x+=a[0]*n;o.y+=a[1]*n});return commit()}
+ const t={v:'select',n:'node',r:'rect',e:'ellipse',p:'polygon',s:'star',b:'pen',f:'free',t:'text',h:'hand'}[k];if(t)setTool(t)};
+onkeyup=e=>{if(e.key===' ')space=false};
+/* Controles adicionales */
+function addControl(parent,label,action,tip=label){
+ const b=document.createElement('button');b.type='button';b.textContent=label;b.title=tip;b.setAttribute('aria-label',tip);b.onclick=action;$(parent).append(b);return b
+}
+function zoomBy(k){
+ const r=cv.getBoundingClientRect(),x=r.width/2,y=r.height/2,old=view.s;
+ view.s=Math.max(.02,Math.min(100,old*k));
+ view.x=x-(x-view.x)*view.s/old;view.y=y-(y-view.y)*view.s/old;draw()
+}
+addControl('#top','−',()=>zoomBy(1/1.25),'Alejar');
+addControl('#top','+',()=>zoomBy(1.25),'Acercar');
+addControl('#top','Nombre',()=>{const n=prompt('Nombre del proyecto',doc.name);if(n?.trim()){doc.name=n.trim();commit()}});
+addControl('#top','Ayuda',()=>$('#help').showModal());
+$('#closeHelp').onclick=()=>$('#help').close();
+addControl('#pal','Sin relleno',()=>{(sel.length?selected():[def]).forEach(o=>o.fill='none');commit()}).className='paintAction';
+addControl('#pal','Sin borde',()=>{(sel.length?selected():[def]).forEach(o=>o.stroke='none');commit()}).className='paintAction';
+const persist=()=>{
+ try{localStorage.trazo=JSON.stringify(doc);$('#saved').textContent='Guardado en este navegador'}
+ catch{$('#saved').textContent='No se pudo guardar aquí. Descarga el proyecto.'}
+};
+const oldHist=hist;
+hist=function(from,to){if(!from.length)return;oldHist(from,to);persist()};
+const oldCommit=commit;
+commit=function(){oldCommit();persist()};
+const newButton=[...document.querySelectorAll('#top button')].find(b=>b.textContent==='Nuevo');
+if(newButton){const create=newButton.onclick;newButton.onclick=()=>{if(!doc.objs.length||confirm('¿Crear un proyecto nuevo? Guarda antes una copia si la necesitas.'))create()}}
+try{if(localStorage.trazo)doc=load(localStorage.trazo)}catch{}
+$('#saved').textContent='Autoguardado local';
+last=JSON.stringify(doc);setTool('select');panel();requestAnimationFrame(fit);onresize=draw;
+</script></body></html>
+
